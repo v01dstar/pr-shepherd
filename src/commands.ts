@@ -157,7 +157,7 @@ export const helpText = (botName: string) => [
   '• `status [<pr>]` — shepherded PRs and their state (anyone)',
   '• `help` — this list (anyone)',
   'Owner only (also by DM):',
-  '• `track <pr>` / `untrack <pr>` — start / stop shepherding',
+  '• `track <pr>` / `untrack <pr>` — start / stop shepherding (track is also your OK to merge)',
   "• `tell <pr> <text>` — pass a note to the agent (or reply in the PR's DM thread)",
   '• `set <pr> rounds=N reviewers=A,B auto_merge=on|off` — per-PR policy (any subset; quote names with spaces)',
   '• `merge <pr>` — release a merge waiting for confirmation',

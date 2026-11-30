@@ -247,13 +247,17 @@ healthcheck), `GET /healthz` (full readiness: database, credentials with `expire
 Open a PR from your coding agent ("open a PR", "ship it"). The skill registers it and the bot takes it
 from there. You can also register an existing PR in Slack: `@pr-shepherd track <pr>`.
 
+Registering a PR is your OK to merge it: the bot records who registered it, how and when, quotes that in the
+PR body, and merges once reviews, approvals and CI pass, without asking again. Register only PRs you want
+merged. To decide at the end instead, `set <pr> auto_merge=off` (then `merge <pr>`), or `pause <pr>`.
+
 Slack commands (`<pr>` = a PR URL or `owner/repo#N`; owner-only commands also work in a DM):
 
 | Command | Who | |
 |---|---|---|
 | `review <pr>` · `approve <pr>` (also `review this`, `please review:`, `please approve <pr> - …`) | anyone | review / approve someone else's PR |
 | `status [pr]` | anyone | shepherded PRs and what each is waiting on |
-| `track <pr>` · `untrack <pr>` | owner | start / stop shepherding (untrack cleans up the workspace) |
+| `track <pr>` · `untrack <pr>` | owner | start / stop shepherding (track is also your OK to merge; untrack cleans up the workspace) |
 | `tell <pr> <text>` | owner | say something to the PR's agent (replying in a request thread, or in the PR's DM thread, works too) |
 | `set <pr> rounds=6 reviewers=A,B auto_merge=off` | owner | per-PR policy |
 | `merge <pr>` | owner | release a merge that is waiting for confirmation (`auto_merge=off`) |

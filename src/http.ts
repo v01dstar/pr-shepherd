@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { statfs } from 'node:fs/promises';
 import { parsePrRef } from './commands.js';
-import type { Db, GithubPort, PrRef } from './contracts.js';
+import type { Db, GithubPort, OwnerOk, PrRef } from './contracts.js';
 import type { RegisterResult } from './control.js';
 import type { CredentialStatus } from './credentials.js';
 import { log } from './log.js';
@@ -20,7 +20,7 @@ export type HttpDeps = {
   // SHA-256 (hex) of the registration token. When set it replaces the owner's GitHub token on POST /prs, so a
   // compromised host never sees that token.
   registerTokenSha256?: string;
-  register: (ref: PrRef) => Promise<RegisterResult>;
+  register: (ref: PrRef, via: OwnerOk['via']) => Promise<RegisterResult>;
 };
 
 class HttpError extends Error {
@@ -98,7 +98,7 @@ async function postPrs(req: IncomingMessage, deps: HttpDeps): Promise<{ status: 
   const prUrl = (body as { url?: unknown } | null)?.url;
   const ref = typeof prUrl === 'string' ? parsePrRef(prUrl) : null;
   if (!ref) throw new HttpError(400, 'body must be {"url": "<GitHub PR URL>"}');
-  const r = await deps.register(ref);
+  const r = await deps.register(ref, deps.registerTokenSha256 ? 'register_token' : 'github_token');
   return { status: r.code, body: r.body };
 }
 

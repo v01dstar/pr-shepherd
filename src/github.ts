@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { Config } from './config.js';
-import type { Exec, GithubPort, GithubReview, MergeResult, PrMeta, PrRef } from './contracts.js';
+import type { Exec, GithubPort, GithubReview, MergeResult, OwnerOk, PrMeta, PrRef } from './contracts.js';
 import { log } from './log.js';
 
 const EXEC_TIMEOUT_MS = 60_000;
@@ -36,10 +36,34 @@ export const defaultExec: Exec = (cmd, args, opts = {}) =>
     child.stdin?.end(opts.input ?? '');
   });
 
-// Removes the handoff block (DESIGN §6.1) from a PR body; used for the squash-merge body.
+const OWNER_OK_RE = /<!--\s*pr-shepherd:owner-ok\s*-->[\s\S]*?<!--\s*\/pr-shepherd:owner-ok\s*-->[ \t]*\r?\n?/g;
+const OWNER_OK_VIA: Record<OwnerOk['via'], string> = {
+  register_token: 'POST /prs with the registration token',
+  github_token: "POST /prs with the owner's GitHub token",
+  slack: "`track` from the owner's Slack account",
+};
+
+// The owner's OK to merge as quoted in the PR body (DESIGN §5.2). Written by the harness only, never by an agent.
+export function ownerOkBlock(ok: OwnerOk, owner: { name: string }): string {
+  return [
+    '<!-- pr-shepherd:owner-ok -->',
+    `**Person's OK to merge**: ${owner.name} (@${ok.by}, the PR's owner), given by registering this PR with pr-shepherd on ${ok.at.slice(0, 10)} (${OWNER_OK_VIA[ok.via]}). ` +
+      "Recorded by pr-shepherd at registration: the owner only registers PRs they want merged, so registering is their OK to merge.",
+    '<!-- /pr-shepherd:owner-ok -->',
+  ].join('\n');
+}
+
+// The body with exactly this owner-ok block: an older one is replaced, a missing one is appended.
+export function withOwnerOk(body: string, block: string): string {
+  const rest = body.replace(OWNER_OK_RE, '').trimEnd();
+  return rest ? `${rest}\n\n${block}` : block;
+}
+
+// Removes the bot's own blocks, handoff (DESIGN §6.1) and owner-ok (§5.2), from a PR body; used for the squash-merge body.
 export function stripHandoff(body: string): string {
   return body
     .replace(/<!--\s*pr-shepherd:handoff v1[\s\S]*?<!--\s*\/pr-shepherd:handoff\s*-->[ \t]*\r?\n?/g, '')
+    .replace(OWNER_OK_RE, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -388,6 +412,11 @@ export function createGithub(opts: {
     async comment(ref, body) {
       checkRepo(ref.repo);
       await gh(['pr', 'comment', String(ref.number), '--repo', ref.repo, '--body-file', '-'], body);
+    },
+
+    async editBody(ref, body) {
+      const [owner, name] = checkRepo(ref.repo);
+      await gh(['api', `repos/${owner}/${name}/pulls/${ref.number}`, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }));
     },
 
     async ghRead(args) {

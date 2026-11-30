@@ -3,8 +3,8 @@
 import { PENDING_TS, type ActuatorHandle } from './actuator.js';
 import { helpText, ownerOnly } from './commands.js';
 import type { Config } from './config.js';
-import type { Command, GithubPort, Pr, PrRef, Repos, Scheduler, SlackMessage, SlackPort, Store } from './contracts.js';
-import { RESTART_NOTE } from './contracts.js';
+import type { Command, GithubPort, OwnerOk, Pr, PrRef, Repos, Scheduler, SlackMessage, SlackPort, Store } from './contracts.js';
+import { ownerOkTag, RESTART_NOTE } from './contracts.js';
 import type { G3 } from './g3.js';
 import { log } from './log.js';
 import { buildReport } from './report.js';
@@ -37,8 +37,9 @@ export function createControl(deps: ControlDeps) {
   const { config, store, github, repos, slack, scheduler, actuator, g3 } = deps;
   const now = deps.now ?? (() => new Date());
 
-  // DESIGN §5.2 checks, shared by POST /prs (after the token check) and `track`.
-  async function register(ref: PrRef): Promise<RegisterResult> {
+  // DESIGN §5.2 checks, shared by POST /prs (after the token check) and `track`. Both callers have authenticated
+  // the owner, and registering is the owner's OK to merge: every registration records it (`via` = how).
+  async function register(ref: PrRef, via: OwnerOk['via']): Promise<RegisterResult> {
     const [org, repoName] = ref.repo.split('/');
     if (org?.toLowerCase() !== config.org.toLowerCase()) return { code: 403, body: { error: `repo is not in ${config.org}` } };
     const excluded = config.excludeRepos.some((x) => [ref.repo, repoName].some((r) => r?.toLowerCase() === x.toLowerCase()));
@@ -54,9 +55,10 @@ export function createControl(deps: ControlDeps) {
     if (meta.isDraft) return { code: 409, body: { error: 'PR is a draft' } };
 
     const { pr, created } = await store.upsertPr(ref, config.reviewers.map((r) => r.name), config.limits.maxRounds);
+    await store.updatePr(pr.id, { ownerOk: { by: config.owner.github, via, at: now().toISOString() } });
     await store.addEvent({ prId: pr.id, kind: created ? 'registered' : 'updated', payload: { url: url(ref), head: meta.headSha.slice(0, 7) } });
     scheduler.poke(pr.id);
-    log.info({ pr: name(ref), prId: pr.id, created }, 'PR registered');
+    log.info({ pr: name(ref), prId: pr.id, created, via }, 'PR registered, owner OK to merge recorded');
     return { code: 202, body: { status: created ? 'registered' : 'updated', prId: pr.id } };
   }
 
@@ -101,7 +103,7 @@ export function createControl(deps: ControlDeps) {
         lines.push(`last run: fix ${count('fix')} · reply ${count('reply')} · escalate ${count('escalate')} · ignore ${count('ignore')}`);
       }
       if (pr.pendingMerge) lines.push(`merge waiting for you @${pr.pendingMerge.sha.slice(0, 7)} — \`merge ${name(pr)}\``);
-      lines.push(`auto_merge=${pr.autoMerge ? 'on' : 'off'} runs=${pr.runCount}/${config.limits.maxRunsPerPr}`);
+      lines.push(`auto_merge=${pr.autoMerge ? 'on' : 'off'} owner_ok=${ownerOkTag(pr)} runs=${pr.runCount}/${config.limits.maxRunsPerPr}`);
     }
     return lines.join('\n');
   }
@@ -193,8 +195,11 @@ export function createControl(deps: ControlDeps) {
       case 'status':
         return status(cmd, msg);
       case 'track': {
-        const r = await register(cmd.pr);
-        const text = 'error' in r.body ? `:x: cannot track ${name(cmd.pr)}: ${r.body.error}` : `${r.body.status} ${url(cmd.pr)}`;
+        const r = await register(cmd.pr, 'slack');
+        const text =
+          'error' in r.body
+            ? `:x: cannot track ${name(cmd.pr)}: ${r.body.error}`
+            : `${r.body.status} ${url(cmd.pr)} — taken as your OK to merge; \`set ${name(cmd.pr)} auto_merge=off\` to decide at the end`;
         return reply(msg, text);
       }
       case 'untrack':

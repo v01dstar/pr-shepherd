@@ -239,6 +239,43 @@ describe('scheduler — shepherd runs', () => {
     await waitFor(() => !t.sched.isRunning(1));
   });
 
+  it('quotes the owner\'s OK in the PR body before the run, once; a PR without one is left alone', async () => {
+    const t = setup(chatty());
+    current = t.sched;
+    let body = 'What and why.';
+    const editBody = vi.fn(async (_ref: unknown, b: string) => void (body = b));
+    const prMeta = vi.fn(async (ref: { repo: string; number: number }) => ({ ...ref, headRef: `feat-${ref.number}`, body }));
+    const sched = createScheduler({ ...t.deps, github: { prMeta, editBody, ghRead: vi.fn() } as never });
+    current = sched;
+    t.store.addPr({ id: 1, ownerOk: { by: 'me', via: 'register_token', at: '2026-11-30T08:00:00.000Z' } });
+    t.store.addPr({ id: 2 });
+    await t.store.addEvent({ prId: 1, kind: 'registered' });
+    await t.store.addEvent({ prId: 2, kind: 'registered' });
+    sched.poke(1);
+    sched.poke(2);
+    await waitFor(() => t.applied.length === 2);
+    expect(editBody).toHaveBeenCalledTimes(1);
+    expect(body).toMatch(/^What and why\.\n\n<!-- pr-shepherd:owner-ok -->\n\*\*Person's OK to merge\*\*: Me \(@me, the PR's owner\), given by registering this PR with pr-shepherd on 2026-11-30/);
+
+    await t.store.addEvent({ prId: 1, kind: 'timer' });
+    sched.poke(1);
+    await waitFor(() => t.applied.length === 3);
+    expect(editBody).toHaveBeenCalledTimes(1); // already there
+  });
+
+  it('a failed body edit does not stop the run', async () => {
+    const t = setup(chatty());
+    const editBody = vi.fn(async () => { throw new Error('403'); });
+    const prMeta = vi.fn(async (ref: { repo: string; number: number }) => ({ ...ref, headRef: 'feat', body: '' }));
+    const sched = createScheduler({ ...t.deps, github: { prMeta, editBody, ghRead: vi.fn() } as never });
+    current = sched;
+    t.store.addPr({ id: 1, ownerOk: { by: 'me', via: 'slack', at: '2026-11-30T08:00:00.000Z' } });
+    await t.store.addEvent({ prId: 1, kind: 'registered' });
+    sched.poke(1);
+    await waitFor(() => t.applied.length === 1);
+    expect(editBody).toHaveBeenCalledTimes(1);
+  });
+
   it('resumes an existing session without the preamble', async () => {
     const t = setup(chatty());
     current = t.sched;
