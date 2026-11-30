@@ -110,11 +110,11 @@ Messages delivered to the agent share one short format and state only what happe
         first_line=":octagonal_sign: verdict: *request_changes*"
 [event] reviewer_stalled reviewer=review-bot stage=no_ack waited=15m resends=0
 [event] owner text="hold off on the Suggestions for now"
-[policy] auto_merge=on rounds review-bot=2/4 codex-bot=1/4 runs=7/30
+[policy] auto_merge=on owner_ok=2026-11-30 rounds review-bot=2/4 codex-bot=1/4 runs=7/30
 [context] bot=pr-shepherd owner=Owner (@owner-login) org=your-org
 ```
 
-Every message ends with a `[policy]` line so the agent knows the current policy and budget (the harness still enforces them), followed by a `[context]` line naming this deployment's bot, owner (`owner.name` and GitHub login) and org. The skills refer only to "the bot", "the owner" and "the org" and resolve them from this line.
+Every message ends with a `[policy]` line so the agent knows the current policy and budget (the harness still enforces them) and whether the owner's OK to merge is on record (`owner_ok=<date>` or `owner_ok=no`, §5.2), followed by a `[context]` line naming this deployment's bot, owner (`owner.name` and GitHub login) and org. The skills refer only to "the bot", "the owner" and "the org" and resolve them from this line.
 
 ### 5.2 Registration `POST /prs`
 
@@ -129,6 +129,20 @@ Authorization: Bearer <PR_SHEPHERD_TOKEN, or the local gh auth token>
 - Checks (one `gh api` call): the repository belongs to `config.org` and is not in `excludeRepos`; the PR is open; the author is the owner; it is not a draft.
 - Responses: `202` (registered, or already exists → `updated`), `401`, `403` (wrong repository or author), `409` (draft / merged / closed).
 - HTTPS only.
+
+**Registration is the owner's OK to merge.** A PR reaches the bot only through an act that authenticates the owner: `POST /prs` with the registration token or the owner's GitHub token, or the owner-only `track` command. The owner registers only PRs they want merged; one they have not approved is never registered. So the bot does not ask "OK to merge?" at the end:
+
+- Every accepted registration (new or repeated; `track` counts the same, since only the owner's Slack account can send it) stores `prs.owner_ok = {by, via, at}`: the owner's GitHub login, how the request was authenticated (`register_token` | `github_token` | `slack`) and when. A refused registration stores nothing.
+- Before each run the harness makes sure the PR body quotes it, for repositories whose rules want a person's OK named in the PR. The harness writes this block, never an agent; a body rewritten locally gets it back on the next run, and the squash body leaves it out:
+
+  ```
+  <!-- pr-shepherd:owner-ok -->
+  **Person's OK to merge**: Owner (@owner-login, the PR's owner), given by registering this PR with pr-shepherd on 2026-11-30 (POST /prs with the registration token). Recorded by pr-shepherd at registration: …
+  <!-- /pr-shepherd:owner-ok -->
+  ```
+- The agent sees `owner_ok=<date>` in the `[policy]` line and must not escalate or wait only to ask for an OK to merge (§6.5).
+- It replaces only that question. Reviews and approvals, CI, `mergeStateStatus`, gates that need someone other than the owner (code owners, deploy or risk approvals), the handoff's Constraints / Rejected, every other escalation, `auto_merge=off` and `pause` work as before.
+- A PR registered before this rule has `owner_ok` null (`owner_ok=no`): the agent follows the repository's rules, asking if they say so, until the PR is registered again.
 
 ### 5.3 Slack rounds
 
@@ -221,7 +235,7 @@ The schema is defined with zod in `src/output.ts`. `z.toJSONSchema()` produces t
 |---|---|---|
 | `request_review {reviewers, summary, resend}` | Send requests per §5.3; for non-resends, each bot's round +1 | Reviewer is in the PR's reviewer set; the bot has no open, non-timed-out request; rounds do not exceed `max_rounds` |
 | `request_approve {approvers?}` | Ask the configured approvers (all of them, or the named subset) to approve; `{mentions}` templates merge into one message; the first approval wins | Names must be configured approvers; an approver with a live, non-stalled request is skipped; at most 2 requests per approver per head SHA; nothing sendable → rejected with the reason |
-| `merge {sha, title}` | `PUT /repos/{o}/{r}/pulls/{n}/merge-async` (squash, `sha` = expected head, title = `<title> (#n)`, body = PR body minus the handoff block), then poll `GET …/merge-async/{uuid}` until `merged` / `enqueued` / `failed` (a 409 means a request is pending: follow its uuid); once merged, retarget open PRs based on the head branch to the merged PR's base, then delete the head branch (deleting a branch closes the PRs based on it; if any retarget fails the branch is kept). `gh pr merge` and `PUT …/merge` refuse stacked PRs; this endpoint takes them but merges every open PR below one, so a PR whose base is another open PR's head is refused (`merge_failed: stacked on #N`). A base branch with a merge queue refuses the squash and commit message ("Custom merge params are not supported when merging via a merge queue"): the PR is then added to the queue with GraphQL `enqueuePullRequest`, `expectedHeadOid` = `sha`, and the queue's own settings make the commit. `enqueued` (merge queue) leaves the PR active; the sweep sees it merge | `auto_merge` is on and not paused; when off, wait for the owner's confirmation (in the PR's DM thread; `merge <pr>` releases it) |
+| `merge {sha, title}` | `PUT /repos/{o}/{r}/pulls/{n}/merge-async` (squash, `sha` = expected head, title = `<title> (#n)`, body = PR body minus the handoff and owner-ok blocks), then poll `GET …/merge-async/{uuid}` until `merged` / `enqueued` / `failed` (a 409 means a request is pending: follow its uuid); once merged, retarget open PRs based on the head branch to the merged PR's base, then delete the head branch (deleting a branch closes the PRs based on it; if any retarget fails the branch is kept). `gh pr merge` and `PUT …/merge` refuse stacked PRs; this endpoint takes them but merges every open PR below one, so a PR whose base is another open PR's head is refused (`merge_failed: stacked on #N`). A base branch with a merge queue refuses the squash and commit message ("Custom merge params are not supported when merging via a merge queue"): the PR is then added to the queue with GraphQL `enqueuePullRequest`, `expectedHeadOid` = `sha`, and the queue's own settings make the commit. `enqueued` (merge queue) leaves the PR active; the sweep sees it merge | `auto_merge` is on and not paused; when off, wait for the owner's confirmation (in the PR's DM thread; `merge <pr>` releases it) |
 | `wait {minutes, reason}` | Timer; delivers `timer` when due | `minutes` ≤ 60 |
 | `escalate {reason}` | Tell the owner (PR's DM thread, §5.6) the reason and the escalated items in `handled`; move to `needs_human` | — |
 | `done {reason}` | The PR has been closed or no longer needs management: enter a terminal state | Harness checks state once to confirm it is closed / merged |
@@ -305,11 +319,12 @@ session: <local session ID, optional>
 **Rejected**: approaches rejected and why (1 line each)
 **Constraints**: things that must not change, behavior that must be preserved (1 line each)
 **Known gaps**: known leftovers, work deliberately deferred to later PRs
+**Owner OK**: the owner's own words asking for this change to be built and shipped, quoted, with the date
 <!-- /pr-shepherd:handoff -->
 ```
 
 - Writer (`pr-shepherd-ship`): at most 15 lines; only information not visible in the code or diff; empty fields are `-`. It is visible to reviewers, on purpose.
-- Reader: **Constraints** and **Rejected** are hard constraints. Comments that would violate them must be escalated, and conflict resolution must not violate them either. `session` is used only when escalating: give the owner a ready-to-paste `claude --resume <session> "…"`. A PR without a handoff block is still managed. When merging, the harness strips the block from the squash body.
+- Reader: **Constraints** and **Rejected** are hard constraints. Comments that would violate them must be escalated, and conflict resolution must not violate them either. `session` is used only when escalating: give the owner a ready-to-paste `claude --resume <session> "…"`. A PR without a handoff block is still managed. **Owner OK** is context for reviewers; the OK to merge that the harness acts on is the registration (§5.2). When merging, the harness strips the block from the squash body.
 
 ### 6.2 Each run
 
@@ -354,6 +369,7 @@ session: <local session ID, optional>
 
 - The agent only decides whether the PR can be merged and outputs `merge {sha}`; the harness executes it (§5.5). The merge request's `sha` (the expected head) guarantees that the merged commit is the one the agent examined.
 - `BEHIND` / `DIRTY` → rebase first, `wait` for CI, and `request_approve` again if the approval was dismissed.
+- `owner_ok=<date>` in the `[policy]` line is the owner's OK to merge, given by registering the PR (§5.2). Where the repository's rules want a person's OK before merging, the agent treats it as given and quoted, and never escalates or waits only to ask for it. Everything else that gates a merge still does. The agent never writes the owner-ok block. With `owner_ok=no` it follows the repository's rules and asks if they say so.
 
 ## 7. G3: review / approve other people's PRs
 
@@ -410,10 +426,11 @@ curl -fsS --max-time 15 -X POST "$PR_SHEPHERD_URL/prs" \
 ```
 
 - `PR_SHEPHERD_URL` is read from the environment or the `PR_SHEPHERD_URL=` line of `~/.config/pr-shepherd/config`; if missing, stop and ask the owner. Registration must not be skipped.
+- Registering is the owner's OK to merge (§5.2): the skill registers only a PR the owner asked to have shipped; otherwise it opens a draft or asks first.
 - Registration failure: keep the PR, say clearly that it is "not registered" and why; the fix is to rerun or `@<bot> track <PR>`.
 - Running pr-shepherd-ship again on a registered PR triggers `updated`.
 
-A second local skill, `pr-shepherd-slack`, lets the agent send the §9 commands as the owner through its Slack connection (a DM to `PR_SHEPHERD_SLACK_BOT`), only when the owner asks, and confirming `merge`, `untrack`, `pause all` and `auto_merge=on` first.
+A second local skill, `pr-shepherd-slack`, lets the agent send the §9 commands as the owner through its Slack connection (a DM to `PR_SHEPHERD_SLACK_BOT`), only when the owner asks, and confirming `merge`, `track` (it is the owner's OK to merge, §5.2), `untrack`, `pause all` and `auto_merge=on` first.
 
 ## 9. Slack commands
 
@@ -423,7 +440,7 @@ A second local skill, `pr-shepherd-slack`, lets the agent send the §9 commands 
 |---|---|---|
 | `review` / `approve …` (§7.1) | anyone | G3 |
 | `status [pr]` | anyone | Managed PRs with their `status_line` and rounds; with a pr, also the latest `handled` summary |
-| `track <pr>` / `untrack <pr>` | owner | Register / stop managing and clean up |
+| `track <pr>` / `untrack <pr>` | owner | Register (also the owner's OK to merge, §5.2) / stop managing and clean up |
 | `tell <pr> <text>` | owner | Steer a message to the agent; replying directly in a request thread or in the PR's DM thread has the same effect |
 | `set <pr> rounds=6 reviewers=review-bot,codex-bot auto_merge=off` | owner | Change this PR's policy; any subset of fields |
 | `merge <pr>` | owner | Release a merge waiting for the owner's confirmation |
@@ -432,7 +449,7 @@ A second local skill, `pr-shepherd-slack`, lets the agent send the §9 commands 
 
 ## 10. Data
 
-`migrations/` is authoritative. Below is 001; 002 adds `review_requests.head_sha` (approve requests are counted per head SHA) and `prs.tracked_at` (re-tracking restarts the round count); 003 adds `credential_expiry`; 004 adds `prs.dm_channel` / `prs.dm_ts` (the PR's DM thread with the owner, §5.6).
+`migrations/` is authoritative. Below is 001; 002 adds `review_requests.head_sha` (approve requests are counted per head SHA) and `prs.tracked_at` (re-tracking restarts the round count); 003 adds `credential_expiry`; 004 adds `prs.dm_channel` / `prs.dm_ts` (the PR's DM thread with the owner, §5.6); 005 adds `prs.owner_ok` (the owner's OK to merge recorded at registration, §5.2).
 
 ```sql
 create table prs (

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 import type { Exec } from '../src/contracts.js';
-import { checkGhRead, checkGhScope, createGithub, defaultExec, stripHandoff } from '../src/github.js';
+import { checkGhRead, checkGhScope, createGithub, defaultExec, ownerOkBlock, stripHandoff, withOwnerOk } from '../src/github.js';
 
 const config = { owner: { github: 'owner-login', slack: 'U1' } } as Config;
 
@@ -46,6 +46,33 @@ describe('stripHandoff', () => {
   it('never pairs mismatched markers', () => {
     const mismatched = 'a\n<!-- pr-shepherd:handoff v1\n-->\nx\n<!-- /other:handoff -->\nb';
     expect(stripHandoff(mismatched)).toBe(mismatched);
+  });
+});
+
+describe('owner-ok block (DESIGN §5.2)', () => {
+  const ok = { by: 'owner-login', via: 'register_token', at: '2026-11-30T08:15:00.000Z' } as const;
+  const block = ownerOkBlock(ok, { name: 'Owner' });
+
+  it('names the person, the act, the date and how the registration was authenticated', () => {
+    expect(block).toContain("**Person's OK to merge**: Owner (@owner-login, the PR's owner), given by registering this PR with pr-shepherd on 2026-11-30 (POST /prs with the registration token).");
+    expect(ownerOkBlock({ ...ok, via: 'slack' }, { name: 'Owner' })).toContain("`track` from the owner's Slack account");
+  });
+  it('is appended once, and replaced when the OK is renewed', () => {
+    const body = withOwnerOk('What and why.', block);
+    expect(body).toBe(`What and why.\n\n${block}`);
+    expect(withOwnerOk(body, block)).toBe(body);
+    const later = ownerOkBlock({ ...ok, at: '2026-12-02T00:00:00.000Z' }, { name: 'Owner' });
+    expect(withOwnerOk(body, later)).toBe(`What and why.\n\n${later}`);
+    expect(withOwnerOk('', block)).toBe(block);
+  });
+  it('is stripped from the squash body with the handoff', () => {
+    expect(stripHandoff(withOwnerOk('What and why.', block))).toBe('What and why.');
+  });
+  it('editBody PATCHes the description', async () => {
+    const { exec, calls } = fakeExec();
+    await createGithub({ config, exec }).editBody({ repo: 'o/r', number: 3 }, 'new body');
+    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/pulls/3', '--method', 'PATCH', '--input', '-']);
+    expect(JSON.parse(calls[0]!.input!)).toEqual({ body: 'new body' });
   });
 });
 

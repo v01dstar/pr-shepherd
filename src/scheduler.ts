@@ -8,7 +8,7 @@ import type {
   Actuator, GithubPort, InboxEvent, Job, Pr, Repos, Run, RunResult, RunStatus, Scheduler, SlackPort, Store,
 } from './contracts.js';
 import { RESTART_NOTE } from './contracts.js';
-import { checkGhScope } from './github.js';
+import { checkGhScope, ownerOkBlock, withOwnerOk } from './github.js';
 import { log } from './log.js';
 import { createNotifyPr, type NotifyOpts } from './notify.js';
 import { GIT_SAFE_ENV } from './repos.js';
@@ -276,6 +276,11 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
     if (meta.state === 'MERGED' || meta.state === 'CLOSED') {
       await actuator.closedOnGithub(pr, meta.state);
       return false;
+    }
+    // The owner's OK is quoted in the PR body (DESIGN §5.2). Checked on every run: a local `gh pr edit` rewrites the body.
+    if (pr.ownerOk) {
+      const body = withOwnerOk(meta.body ?? '', ownerOkBlock(pr.ownerOk, config.owner));
+      if (body !== meta.body) await github.editBody(pr, body).catch((err: unknown) => log.warn({ err, prId }, 'owner OK not written to the PR body'));
     }
     const cwd = await repos.ensureWorktree('shepherd', pr, meta.headRef);
     const run = await store.createRun({ prId, sessionId: pr.sessionId });

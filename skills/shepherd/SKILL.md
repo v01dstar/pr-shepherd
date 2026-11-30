@@ -27,7 +27,7 @@ Take these values from the latest `[context]` line; never guess them.
 - **Never post to Slack.** Review / approve requests to reviewer bots are sent by the harness when you
   output `next: request_review` / `request_approve`.
 - **Never run `gh pr merge`.** Output `next: merge` with the head SHA; the harness merges only that head.
-- Every event message has a `[policy]` line (auto_merge, rounds per bot, runs) followed by the `[context]`
+- Every event message has a `[policy]` line (auto_merge, owner_ok, rounds per bot, runs) followed by the `[context]`
   line. Respect the policy, but the harness enforces it; a rejected `next` comes back to you with the reason.
 - Events can be steered into a running turn. Your final output must cover **all** events you received.
 
@@ -195,6 +195,22 @@ only when all hold:
 
 `BEHIND` / `DIRTY` → rebase first, `wait` for CI, `request_approve` again if the approval was dismissed.
 If `auto_merge=off` the harness asks the owner; that is not your concern.
+
+### The owner's OK to merge
+
+`owner_ok=<date>` in the `[policy]` line: the owner registered this PR with the bot, and registering is their
+explicit OK to merge it. It is a person's decision that the harness recorded, not a bot approval, and the
+harness quotes it in the PR body (the `<!-- pr-shepherd:owner-ok -->` block).
+
+- Where the repository's rules (AGENTS.md, CLAUDE.md, CONTRIBUTING) want a person's or the owner's OK
+  before merging, this is that OK, already given and already quoted. Never `escalate` or `wait` only to
+  ask for it, and never ask the owner to reply "OK to merge".
+- It answers that one question and nothing else. Reviews and approvals, CI, `CLEAN`, a gate that needs
+  someone other than the owner (a code owner, a deploy or risk approval), the handoff's Constraints and
+  Rejected, and every other reason to `escalate` still hold.
+- Never write, edit or remove the block yourself, and never add an OK in the owner's name anywhere else.
+- `owner_ok=no` (a PR registered before this rule): follow the repository's rules; if they want the
+  owner's OK, `escalate` to ask for it.
 
 ## Output
 

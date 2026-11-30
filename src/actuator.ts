@@ -3,6 +3,7 @@
 // before its Slack post, so a re-apply finishes unposted rows instead of posting twice.
 import type { Config } from './config.js';
 import type { Actuator, GithubPort, Pr, Repos, ReviewRequest, Run, SlackPort, Store, Timer } from './contracts.js';
+import { ownerOkTag } from './contracts.js';
 import { stripHandoff } from './github.js';
 import { log } from './log.js';
 import { createNotifyPr } from './notify.js';
@@ -393,7 +394,7 @@ export function createActuator(deps: Deps): ActuatorHandle {
     async policyLine(pr) {
       const rounds = await store.roundsByBot(pr.id);
       const r = pr.reviewers.map((b) => `${b}=${rounds[b] ?? 0}/${pr.maxRounds}`).join(' ');
-      return `[policy] auto_merge=${pr.autoMerge ? 'on' : 'off'} rounds ${r} runs=${pr.runCount}/${config.limits.maxRunsPerPr}`;
+      return `[policy] auto_merge=${pr.autoMerge ? 'on' : 'off'} owner_ok=${ownerOkTag(pr)} rounds ${r} runs=${pr.runCount}/${config.limits.maxRunsPerPr}`;
     },
   };
 }

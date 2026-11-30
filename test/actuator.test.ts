@@ -402,9 +402,17 @@ describe('merge', () => {
     expect(dms.at(-1)).toContain('merge your-org/example-cli#271');
   });
 
+  it('the owner\'s OK from registration does not release auto_merge=off', async () => {
+    const pr = await newPr();
+    await store.updatePr(pr.id, { autoMerge: false, ownerOk: { by: 'owner-login', via: 'register_token', at: '2026-11-30T08:00:00.000Z' } });
+    await actuator.apply(await runWith(pr, { action: 'merge', sha: 'abc1234', title: 't' }));
+    expect(merges).toEqual([]);
+    expect((await store.getPr(pr.id))!.pendingMerge).toEqual({ sha: 'abc1234', title: 't' });
+  });
+
   it('paused PRs never auto-merge', async () => {
     const pr = await newPr();
-    await store.updatePr(pr.id, { status: 'paused' });
+    await store.updatePr(pr.id, { status: 'paused', ownerOk: { by: 'owner-login', via: 'register_token', at: '2026-11-30T08:00:00.000Z' } });
     await actuator.apply(await runWith(pr, { action: 'merge', sha: 'abc1234', title: 't' }));
     expect(merges).toEqual([]);
   });
@@ -541,7 +549,9 @@ describe('policyLine', () => {
     const pr = await newPr(['review-bot', 'codex-bot']);
     await actuator.apply(await runWith(pr, review(['review-bot'])));
     const p = await store.updatePr(pr.id, { runCount: 7 });
-    expect(await actuator.policyLine(p)).toBe('[policy] auto_merge=on rounds review-bot=1/4 codex-bot=0/4 runs=7/30');
+    expect(await actuator.policyLine(p)).toBe('[policy] auto_merge=on owner_ok=no rounds review-bot=1/4 codex-bot=0/4 runs=7/30');
+    const ok = await store.updatePr(pr.id, { ownerOk: { by: 'owner-login', via: 'register_token', at: '2026-11-30T08:00:00.000Z' } });
+    expect(await actuator.policyLine(ok)).toContain('owner_ok=2026-11-30 ');
     const off = await store.updatePr(pr.id, { autoMerge: false });
     expect(await actuator.policyLine(off)).toContain('auto_merge=off');
   });

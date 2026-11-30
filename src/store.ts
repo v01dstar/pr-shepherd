@@ -1,6 +1,6 @@
 // Postgres persistence over migrations/*.sql (DESIGN §10). Plain parameterized SQL, snake_case ↔ camelCase.
 import type {
-  Db, EventKind, InboxEvent, Job, Pr, PrRef, PrStatus, ReviewRequest, Run, RunStatus, Store, Timer, TimerKind, Workspace,
+  Db, EventKind, InboxEvent, Job, OwnerOk, Pr, PrRef, PrStatus, ReviewRequest, Run, RunStatus, Store, Timer, TimerKind, Workspace,
   WorkspaceKind,
 } from './contracts.js';
 
@@ -31,6 +31,7 @@ const toPr = (r: Row): Pr => ({
   maxRounds: num(r.max_rounds),
   autoMerge: Boolean(r.auto_merge),
   pendingMerge: r.pending_merge == null ? null : json<{ sha: string; title: string }>(r.pending_merge),
+  ownerOk: r.owner_ok == null ? null : json<OwnerOk>(r.owner_ok),
   dmChannel: (r.dm_channel as string | null) ?? null,
   dmTs: (r.dm_ts as string | null) ?? null,
   runCount: num(r.run_count),
@@ -133,7 +134,7 @@ function setClause(patch: Record<string, unknown>, allowed: readonly string[], j
   return { sets, params };
 }
 
-const PR_COLS = ['status', 'reason', 'sessionId', 'reviewers', 'maxRounds', 'autoMerge', 'pendingMerge', 'runCount', 'updatedAt', 'closedAt'] as const;
+const PR_COLS = ['status', 'reason', 'sessionId', 'reviewers', 'maxRounds', 'autoMerge', 'pendingMerge', 'ownerOk', 'runCount', 'updatedAt', 'closedAt'] as const;
 const RUN_COLS = ['sessionId', 'status', 'turns', 'usage', 'output', 'endedAt', 'appliedAt'] as const;
 const REQ_COLS = ['requestTs', 'lastActivityAt', 'acked', 'doneAt', 'reviewUrl', 'firstLine', 'superseded'] as const;
 const JOB_COLS = ['status', 'verdict', 'endedAt'] as const;
@@ -199,7 +200,7 @@ export function createStore(db: Db): Store & StoreExtras {
     },
 
     async updatePr(id, patch) {
-      const { sets, params } = setClause(patch, PR_COLS, ['pendingMerge'], 2);
+      const { sets, params } = setClause(patch, PR_COLS, ['pendingMerge', 'ownerOk'], 2);
       if (!('updatedAt' in patch)) sets.push('updated_at = now()');
       const r = await one(`update prs set ${sets.join(', ')} where id = $1 returning *`, [id, ...params]);
       if (!r) throw new Error(`pr ${id} not found`);

@@ -117,37 +117,61 @@ beforeEach(async () => {
 
 describe('register (DESIGN §5.2)', () => {
   it('registers a new PR, then reports updated on re-register', async () => {
-    const a = await control.register(ref);
+    const a = await control.register(ref, 'register_token');
     expect(a).toMatchObject({ code: 202, body: { status: 'registered' } });
     const prId = (a.body as { prId: number }).prId;
     const pr = await store.getPr(prId);
     expect(pr).toMatchObject({ status: 'active', reviewers: config.reviewers.map((r) => r.name), maxRounds: config.limits.maxRounds });
-    const b = await control.register(ref);
+    const b = await control.register(ref, 'register_token');
     expect(b).toMatchObject({ code: 202, body: { status: 'updated', prId } });
     expect((await store.pendingEvents(prId)).map((e) => e.kind)).toEqual(['registered', 'updated']);
     expect(pokes).toEqual([prId, prId]);
   });
 
+  it('records the registration as the owner\'s OK to merge: who, how it was authenticated, when', async () => {
+    const a = await control.register(ref, 'register_token');
+    const prId = (a.body as { prId: number }).prId;
+    const first = (await store.getPr(prId))!.ownerOk!;
+    expect(first).toMatchObject({ by: config.owner.github, via: 'register_token' });
+    expect(Number.isNaN(Date.parse(first.at))).toBe(false);
+    // Registering again (the owner shipped more commits, or `track`) renews it.
+    await control.onCommand({ kind: 'track', pr: ref }, msg('x'));
+    expect((await store.getPr(prId))!.ownerOk).toMatchObject({ by: config.owner.github, via: 'slack' });
+    expect(lastPost()).toContain('taken as your OK to merge');
+    await control.onCommand({ kind: 'status', pr: ref }, msg('x'));
+    expect(lastPost()).toContain(`owner_ok=${first.at.slice(0, 10)}`);
+  });
+
+  it('a refused registration records no OK', async () => {
+    const a = await control.register(ref, 'register_token');
+    const prId = (a.body as { prId: number }).prId;
+    await store.updatePr(prId, { ownerOk: null });
+    meta.author = 'someone';
+    expect((await control.register(ref, 'github_token')).code).toBe(403);
+    await control.onCommand({ kind: 'track', pr: ref }, msg('x', 'USOMEONE'));
+    expect((await store.getPr(prId))!.ownerOk).toBeNull();
+  });
+
   it('rejects other orgs, excluded repos, other authors, drafts and closed PRs', async () => {
-    expect((await control.register({ repo: 'Other/cli', number: 1 })).code).toBe(403);
+    expect((await control.register({ repo: 'Other/cli', number: 1 }, 'register_token')).code).toBe(403);
     const cfg = { ...config, excludeRepos: ['example-cli'] };
     const c2 = createControl({ config: cfg, store, github, repos, slack, actuator: {} as never, scheduler: {} as never, g3: {} as never });
-    expect((await c2.register(ref)).code).toBe(403);
+    expect((await c2.register(ref, 'register_token')).code).toBe(403);
     meta.author = 'someone';
-    expect((await control.register(ref)).code).toBe(403);
+    expect((await control.register(ref, 'register_token')).code).toBe(403);
     meta.author = config.owner.github;
     meta.isDraft = true;
-    expect((await control.register(ref)).code).toBe(409);
+    expect((await control.register(ref, 'register_token')).code).toBe(409);
     meta.isDraft = false;
     meta.state = 'MERGED';
-    expect((await control.register(ref)).code).toBe(409);
+    expect((await control.register(ref, 'register_token')).code).toBe(409);
     expect(await store.listPrs()).toEqual([]);
   });
 
   it('returns 400 when the PR cannot be read', async () => {
     const broken = { ...github, prMeta: async () => { throw new Error('not found'); } } as GithubPort;
     const c2 = createControl({ config, store, github: broken, repos, slack, actuator: {} as never, scheduler: {} as never, g3: {} as never });
-    expect(await c2.register(ref)).toMatchObject({ code: 400 });
+    expect(await c2.register(ref, 'register_token')).toMatchObject({ code: 400 });
   });
 });
 

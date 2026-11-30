@@ -7,6 +7,12 @@ import type { ShepherdOutput, ReviewOutput } from './output.js';
 export type PrStatus = 'active' | 'needs_human' | 'paused' | 'merged' | 'closed';
 export type PrRef = { repo: string; number: number }; // repo = "owner/name"
 
+// The owner's OK to merge, given by registering the PR (DESIGN §5.2): who, how the registration was
+// authenticated, and when (ISO).
+export type OwnerOk = { by: string; via: 'register_token' | 'github_token' | 'slack'; at: string };
+// `owner_ok=` in the [policy] line and `status`: the day the OK was recorded, or `no`.
+export const ownerOkTag = (pr: { ownerOk?: OwnerOk | null }) => pr.ownerOk?.at.slice(0, 10) ?? 'no';
+
 export type Pr = PrRef & {
   id: number;
   status: PrStatus;
@@ -16,6 +22,7 @@ export type Pr = PrRef & {
   maxRounds: number;
   autoMerge: boolean;
   pendingMerge: { sha: string; title: string } | null;
+  ownerOk?: OwnerOk | null; // null: registered before registration counted as the OK
   // The PR's DM thread with the owner (DESIGN §5.6): every DM about the PR goes there; a reply is an `owner` event.
   dmChannel?: string | null;
   dmTs?: string | null;
@@ -228,6 +235,7 @@ export interface GithubPort {
   openPrsWithHead(repo: string, branch: string): Promise<number[]>; // open same-repo PRs whose head is `branch` (stack check; forks excluded)
   postReview(ref: PrRef, review: GithubReview): Promise<{ url: string }>;
   comment(ref: PrRef, body: string): Promise<void>;
+  editBody(ref: PrRef, body: string): Promise<void>; // replaces the PR description
   ghRead(args: string[]): Promise<string>; // read-only allowlist proxy for G3 (DESIGN §7.2)
   login(): Promise<string>; // my login, for "approved as <login>"
 }

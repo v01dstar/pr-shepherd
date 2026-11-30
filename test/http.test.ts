@@ -10,12 +10,14 @@ import { createHttp } from '../src/http.js';
 let server: Server;
 let base: string;
 let registered: PrRef[];
+let vias: string[];
 let result: RegisterResult;
 let dbUp: boolean;
 let creds: CredentialStatus | undefined;
 
 beforeEach(async () => {
   registered = [];
+  vias = [];
   result = { code: 202, body: { status: 'registered', prId: 1 } };
   dbUp = true;
   creds = {
@@ -33,8 +35,9 @@ beforeEach(async () => {
     },
     credentials: () => creds,
     github: { verifyOwnerToken: async (t) => t === 'good' },
-    register: async (ref) => {
+    register: async (ref, via) => {
       registered.push(ref);
+      vias.push(via);
       return result;
     },
   });
@@ -58,7 +61,10 @@ describe('POST /prs with a registration token', () => {
       credentials: () => creds,
       github: { verifyOwnerToken: async () => true },
       registerTokenSha256: createHash('sha256').update('register-me').digest('hex'),
-      register: async () => result,
+      register: async (_ref, via) => {
+        vias.push(via);
+        return result;
+      },
     });
     await new Promise<void>((r) => tokenServer.listen(0, '127.0.0.1', r));
     url = `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}/prs`;
@@ -69,6 +75,7 @@ describe('POST /prs with a registration token', () => {
 
   it('accepts that token', async () => {
     expect((await send('register-me')).status).toBe(202);
+    expect(vias).toEqual(['register_token']); // recorded with the owner's OK (DESIGN §5.2)
   });
 
   it('no longer accepts an owner GitHub token', async () => {
@@ -84,6 +91,7 @@ describe('POST /prs', () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ status: 'registered', prId: 1 });
     expect(registered).toEqual([{ repo: 'your-org/example-cli', number: 271 }]);
+    expect(vias).toEqual(['github_token']);
   });
 
   it('401 without or with a bad token', async () => {
