@@ -41,7 +41,7 @@ if [[ $UNINSTALL -eq 0 ]]; then
     ORG=$(cd "$REPO" && node -e 'process.stdout.write(String(require("yaml").parse(require("fs").readFileSync("config.yaml", "utf8"))?.org ?? ""))' 2>/dev/null || true)
   fi
   # The bot's Slack user id, for pr-shepherd-slack. The token goes to curl on stdin, never on the command line.
-  tok=$(sed -n 's/^SLACK_BOT_TOKEN=//p' "$REPO/deploy.env" 2>/dev/null | head -1 | tr -d "\"'")
+  tok=$(sed -n 's/^SLACK_BOT_TOKEN=//p' "$REPO/deploy.env" 2>/dev/null | head -1 | tr -d "\"'" || true)
   if [[ -z "$SLACK_BOT" && -n "$tok" ]]; then
     SLACK_BOT=$(printf 'Authorization: Bearer %s\n' "$tok" | curl -fsS -m 10 -H @- https://slack.com/api/auth.test 2>/dev/null | jq -r '.user_id // empty' || true)
   fi
